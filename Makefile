@@ -1,6 +1,17 @@
+# Makefile for the SDL3 + SDL_gpu demo
+#
+# Build requires the SDL3 development headers and libraries, and the
+# glslang-tools package that provides the `glslc` compiler.
+#
+# Usage:
+#   make            # builds sdl3_gpu_demo
+#   make run        # runs the demo
+#   make clean      # cleans build artifacts
+#   make install-deps
+
 CC = gcc
 CFLAGS = -Wall -Wextra -std=c99
-LIBS = -lSDL3
+LIBS = -lm
 
 # Find SDL3 library and include directories
 SDL3_INCLUDE = $(shell pkg-config --cflags sdl3 2>/dev/null || echo "-I/usr/include/SDL3")
@@ -11,14 +22,24 @@ TARGET = sdl3_gpu_demo
 
 # Source files
 SOURCES = main.c
-
-# Object files
 OBJECTS = $(SOURCES:.c=.o)
 
+# Shader files
+SHADERS_DIR = shaders
+VERT_GLSL = $(SHADERS_DIR)/vert.vert
+FRAG_GLSL = $(SHADERS_DIR)/frag.frag
+VERT_SPV = $(SHADERS_DIR)/vert.spv
+FRAG_SPV = $(SHADERS_DIR)/frag.spv
+EMBEDDED_INC = $(SHADERS_DIR)/embedded_spv.inc
+
+# Detect glslc
+GLSC = $(shell which glslc 2>/dev/null || echo "glslangValidator")
+
 # Default target
+
 all: $(TARGET)
 
-# Link the executable
+# Build the executable
 $(TARGET): $(OBJECTS)
 	$(CC) $(OBJECTS) -o $(TARGET) $(SDL3_LIB) $(LIBS)
 
@@ -26,9 +47,11 @@ $(TARGET): $(OBJECTS)
 %.o: %.c
 	$(CC) $(CFLAGS) $(SDL3_INCLUDE) -c $< -o $@
 
+# Generate the SPIR-V binaries from GLSL
+
 # Clean build files
 clean:
-	rm -f $(OBJECTS) $(TARGET)
+	rm -f $(OBJECTS) $(TARGET) $(EMBEDDED_INC) $(VERT_SPV) $(FRAG_SPV)
 
 # Run the demo
 run: $(TARGET)
@@ -40,5 +63,9 @@ install-deps:
 	@echo "Ubuntu/Debian: sudo apt-get install libsdl3-dev"
 	@echo "Fedora: sudo dnf install SDL3-devel"
 	@echo "macOS: brew install sdl3"
+	@echo "SDL shader compiler:"
+	@echo "Ubuntu/Debian: sudo apt-get install glslang-tools"
+	@echo "Fedora: sudo dnf install glslang-tools"
+	@echo "macOS: brew install glslang"
 
 .PHONY: all clean run install-deps

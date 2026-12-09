@@ -1,0 +1,6 @@
+.aider*
+
+# Build artifacts
+main.o
+sdl3_gpu_demo
+tools/capture_x11

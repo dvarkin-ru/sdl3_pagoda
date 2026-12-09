@@ -17,7 +17,7 @@ fi
 
 # Try to compile the program
 echo "Compiling main.c..."
-gcc -Wall -Wextra -std=c99 $(pkg-config --cflags sdl3 2>/dev/null || echo "-I/usr/include/SDL3") main.c -o sdl3_gpu_demo $(pkg-config --libs sdl3 2>/dev/null || echo "-L/usr/lib -lSDL3") -lSDL3
+gcc -Wall -Wextra -std=c99 $(pkg-config --cflags sdl3 2>/dev/null || echo "-I/usr/include/SDL3") main.c -o sdl3_gpu_demo $(pkg-config --libs sdl3 2>/dev/null || echo "-L/usr/lib -lSDL3") -lm
 
 # Check if compilation was successful
 if [ $? -eq 0 ]; then
