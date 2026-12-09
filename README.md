@@ -90,6 +90,30 @@ xvfb-run -a -s "-screen 0 1920x1080x24" bash -c '
 Then convert `frame.ppm` to PNG with any image tool (e.g. ImageMagick or
 Pillow).
 
+### Wayland alternative (analysis)
+
+A pure-Wayland replacement for the xvfb + X11 capture route is possible,
+but every option needs extra software that is not guaranteed to be present:
+
+- **grim + headless wlroots compositor** (the standard CI approach):
+  install `grim` and `sway` (or `cage`), run the demo under
+  `WLR_BACKENDS=headless sway` with `SDL_VIDEO_DRIVER=wayland`, then
+  `grim out.png`. Pros: direct PNG output, no X11 at all. Cons: two extra
+  packages, and the wlroots backends need a software renderer
+  (llvmpipe) in headless environments.
+- **GNOME Shell D-Bus screenshot** (`org.gnome.Shell.Screenshot`): works
+  only inside an active GNOME session and is commonly blocked by policy
+  (on this machine it returns `AccessDenied`), so it is not automation-safe.
+- **xdg-desktop-portal Screenshot**: interactive by design (user
+  confirmation), unsuitable for headless verification.
+- **weston headless + screencopy**: viable, but also requires installing
+  weston.
+
+Conclusion: keep the xvfb + `tools/capture_x11` recipe as the default —
+it works everywhere X11/xvfb is available and needs no extra compositors.
+Adopt the `grim` + headless `sway` route only if the project ever moves
+to a Wayland-only CI image.
+
 ## Architecture
 
 - Uses SPIR-V shaders compiled from GLSL vertex and fragment shaders,
