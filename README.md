@@ -1,6 +1,21 @@
-# SDL3 GPU Voxel Tree Demo
+# SDL3 GPU Voxel Pagoda Garden Demo
 
-A demonstration of rendering a voxel tree (trunk + canopy) on a platform using SDL3 GPU API with SPIR-V shaders.
+A demonstration of rendering a voxel pagoda garden on a floating island
+using SDL3 GPU API with SPIR-V shaders.
+
+## The scene
+
+- A floating island: 15x15 grass top slab with a stepped dirt/rock
+  underside that tapers to a point
+- A five-story pagoda with red walls, dark overhanging roofs and a
+  golden spire
+- Three cherry-blossom trees and three pine trees
+- Flowers scattered across the grass and petals drifting in the air
+- A pink sky background color
+
+The scene is built from real 3D world-coordinate geometry (no 2D
+sprites), rendered with a perspective projection, depth testing and
+per-face brightness baked into vertex colors.
 
 ## Fixes Made
 
@@ -19,10 +34,10 @@ This version addresses the following issues:
    - Pipeline creation
    - Frame submission
 
-4. **Fixed Tree Rendering**: 
-   - Removed the code that was setting `tree_count = 0` to skip tree rendering
-   - Implemented proper upload of tree geometry to GPU buffers
-   - Added code to render both platform and voxel tree in the main loop
+4. **Fixed scene rendering**:
+   - The floating island, pagoda, trees, flowers and petals are all
+     generated in world coordinates and uploaded to GPU buffers in one
+     deterministic pass
 
 5. **Environment Compatibility**:
    - Removed problematic `SDL_setenv` calls that were not supported in the SDL3 version
@@ -44,10 +59,17 @@ This requires:
 ./sdl3_gpu_demo
 ```
 
-The application opens a normal window and renders a voxel tree (trunk +
-canopy) standing on a 3D checkerboard platform, with real perspective
-projection, depth testing and per-face shading. Resize the window to see
-the projection adapt; press ESC or close the window to quit.
+The application opens a normal window and renders the voxel pagoda
+garden on its floating island, with real perspective projection, depth
+testing and per-face shading. Resize the window to see the projection
+adapt.
+
+## Controls
+
+- **Left mouse drag** — orbit the camera around the island
+  (pitch is clamped so you cannot flip under the island)
+- **Mouse wheel** — zoom in / out
+- **ESC / close window** — quit
 
 ## Headless verification (optional, external)
 
@@ -73,6 +95,8 @@ Pillow).
 - Uses SPIR-V shaders compiled from GLSL vertex and fragment shaders,
   embedded into the binary via generated `.inc` headers
 - Real 3D world-coordinate geometry with view + perspective projection
-  passed to the shader through a storage buffer
+  passed to the shader through a storage buffer; the matrix is
+  re-uploaded only when the camera or aspect ratio changes
+- Orbit camera (yaw/pitch/distance) with drag and wheel input
 - Renders using SDL3 GPU API with proper pipeline setup, depth testing and
   a resize-aware windowed event loop

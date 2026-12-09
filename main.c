@@ -1,22 +1,21 @@
 /*
  * sdl3_gpu_demo.c
  *
- * Demo scene: a voxel tree (trunk + canopy) standing on a 3D platform,
- * rendered with real perspective projection and depth testing via the
- * SDL_gpu API (SDL 3.x, SPIR-V shaders).
+ * Demo scene: a voxel pagoda garden on a floating island — a five-story
+ * pagoda with a golden spire, cherry-blossom and pine trees, flowers and
+ * floating petals — rendered with real perspective projection, depth
+ * testing and an orbit camera via the SDL_gpu API (SDL 3.x, SPIR-V).
  *
  * Build:  make            (requires glslc from the glslang-tools package)
  * Run:    ./sdl3_gpu_demo
  *
- * The program is a normal windowed application: it opens a window and
- * renders the scene in an event loop (resize-aware, ESC or window close
- * to quit). Headless screenshotting is intentionally NOT part of the
- * program; capture the window with an external tool instead, e.g. under
- * xvfb-run use `xwd -root` (x11-apps) plus an image converter.
+ * Windowed application: drag with the left mouse button to orbit the
+ * camera, scroll to zoom, ESC or window close to quit. Headless
+ * screenshotting is intentionally NOT part of the program; capture the
+ * window with an external tool instead (see tools/capture_x11.c).
  *
- * The SPIR-V shader code (shaders/vert.spv, shaders/frag.spv) is embedded
- * into the executable at compile time via generated .inc headers, so no
- * files need to be on disk at runtime besides the binary itself.
+ * The SPIR-V shader code is embedded into the executable at compile time
+ * via generated .inc headers, so no files need to be on disk at runtime.
  */
 
 #include <SDL3/SDL.h>
@@ -54,7 +53,7 @@ typedef struct
     float m[16];
 } Mat4;
 
-#define MAX_VERTS 8192
+#define MAX_VERTS 200000
 
 static Vertex g_verts[MAX_VERTS];
 static size_t g_vert_count;
@@ -177,61 +176,170 @@ static void push_box(float cx, float cy, float cz,
     push_quad(x0, y0, z0, x0, y1, z0, x1, y1, z0, x1, y0, z0, r, g, b, 0.55f);
 }
 
-/* Builds the whole scene: checkerboard platform slab, trunk, canopy. */
-static void build_scene(void)
+/* ---- deterministic pseudo-random numbers (same scene every run) ---- */
+
+static unsigned g_rng = 20261209u;
+
+static float rnd01(void)
+{
+    g_rng = g_rng * 1664525u + 1013904223u;
+    return (float)((g_rng >> 8) & 0xFFFFFFu) / 16777216.0f;
+}
+
+/* Cherry-blossom tree rooted at (x, z); grass surface is at y = 0. */
+static void push_cherry(float x, float z, float scale)
+{
+    int dx, dy, dz;
+
+    push_box(x, 1.1f * scale, z,
+             0.5f * scale, 2.2f * scale, 0.5f * scale,
+             0.40f, 0.27f, 0.16f);
+
+    for (dx = -2; dx <= 2; dx++) {
+        for (dz = -2; dz <= 2; dz++) {
+            for (dy = 0; dy <= 3; dy++) {
+                float rx = (float)dx, rz = (float)dz;
+                float ry = (float)dy - 1.5f;
+                float d = sqrtf(rx * rx + ry * ry * 1.7f + rz * rz);
+                float t;
+                if (d > 2.4f || rnd01() < 0.20f) {
+                    continue;
+                }
+                t = 0.85f + 0.30f * rnd01();
+                push_box(x + rx * 0.85f * scale,
+                         (2.3f + (float)dy * 0.8f) * scale,
+                         z + rz * 0.85f * scale,
+                         0.85f * scale, 0.8f * scale, 0.85f * scale,
+                         0.95f * t, 0.70f * t, 0.79f * t);
+            }
+        }
+    }
+}
+
+/* Pine tree rooted at (x, z); grass surface is at y = 0. */
+static void push_pine(float x, float z, float scale)
 {
     int i;
 
+    push_box(x, 0.6f * scale, z,
+             0.4f * scale, 1.2f * scale, 0.4f * scale,
+             0.35f, 0.24f, 0.14f);
+
+    for (i = 0; i < 4; i++) {
+        float w = (2.6f - 0.6f * (float)i) * scale;
+        float t = 0.85f + 0.15f * rnd01();
+        push_box(x, (1.3f + 0.75f * (float)i) * scale, z,
+                 w, 0.85f * scale, w,
+                 0.16f * t, 0.42f * t, 0.22f * t);
+    }
+}
+
+/* Five-story pagoda with a golden spire, standing on the grass. */
+static void push_pagoda(void)
+{
+    int i;
+    float y = 0.9f;
+
+    /* Stone base platform. */
+    push_box(0.0f, 0.45f, 0.0f, 5.2f, 0.9f, 5.2f,
+             0.55f, 0.55f, 0.58f);
+
+    for (i = 0; i < 5; i++) {
+        float w = 3.4f - 0.4f * (float)i;  /* body width */
+        float rw = w + 1.3f;               /* roof width */
+
+        /* Red wall body with a light trim band at its base. */
+        push_box(0.0f, y + 0.8f, 0.0f, w, 1.6f, w,
+                 0.72f, 0.18f, 0.15f);
+        push_box(0.0f, y + 0.15f, 0.0f, w + 0.15f, 0.3f, w + 0.15f,
+                 0.90f, 0.85f, 0.75f);
+
+        /* Dark overhanging roof slab. */
+        push_box(0.0f, y + 1.75f, 0.0f, rw, 0.35f, rw,
+                 0.20f, 0.22f, 0.30f);
+
+        y += 2.1f;
+    }
+
+    /* Golden spire. */
+    push_box(0.0f, y + 0.5f, 0.0f, 0.3f, 1.6f, 0.3f,
+             0.95f, 0.78f, 0.25f);
+    push_box(0.0f, y + 1.5f, 0.0f, 0.7f, 0.5f, 0.7f,
+             0.95f, 0.78f, 0.25f);
+    push_box(0.0f, y + 2.0f, 0.0f, 0.25f, 0.6f, 0.25f,
+             1.00f, 0.85f, 0.35f);
+}
+
+/* Builds the whole scene: floating island, pagoda garden, trees,
+ * flowers and floating petals. Grass surface is at y = 0. */
+static void build_scene(void)
+{
+    int i, j;
+
     g_vert_count = 0;
 
-    /* Platform: 8x8 checkerboard of 1x1x0.5 slabs, top surface at y = 0. */
-    for (i = 0; i < 8; i++) {
-        int j;
-        for (j = 0; j < 8; j++) {
-            float base = ((i + j) & 1) ? 0.46f : 0.60f;
-            push_box((float)i - 3.5f, -0.25f, (float)j - 3.5f,
-                     1.0f, 0.5f, 1.0f, base, base, base * 1.06f);
+    /* Grass top: 15x15 slab grid, top surface at y = 0. */
+    for (i = 0; i < 15; i++) {
+        for (j = 0; j < 15; j++) {
+            float t = 0.9f + 0.2f * rnd01();
+            push_box((float)i - 7.0f, -0.3f, (float)j - 7.0f,
+                     1.0f, 0.6f, 1.0f,
+                     0.30f * t, 0.62f * t, 0.24f * t);
         }
     }
 
-    /* Trunk: three 0.9-unit cubes stacked on the platform (y = 0 .. 2.7). */
-    for (i = 0; i < 3; i++) {
-        push_box(0.0f, 0.45f + (float)i * 0.9f, 0.0f,
-                 0.9f, 0.9f, 0.9f, 0.44f, 0.29f, 0.15f);
+    /* Dirt/rock underside: shrinking layers tapering to a point. The
+     * first layer is flush with the grass edge so its side reads as a
+     * dirt cliff under the floating island. */
+    {
+        static const float layers[][2] = {
+            { 15.0f, -1.2f }, { 13.4f, -2.4f }, { 11.8f, -3.6f },
+            { 10.2f, -4.8f }, { 8.6f, -6.0f }, { 7.0f, -7.2f },
+            { 5.4f, -8.4f }, { 3.8f, -9.6f }
+        };
+        for (i = 0; i < 8; i++) {
+            float t = 0.85f + 0.3f * rnd01();
+            push_box(0.0f, layers[i][1], 0.0f,
+                     layers[i][0], 1.2f, layers[i][0],
+                     0.42f * t, 0.30f * t, 0.20f * t);
+        }
     }
 
-    /* Canopy: leafy blob of 0.9-unit cubes around the trunk top
-     * (y = 2.7 .. 6.3): plus-shaped layers, a full 3x3 middle layer,
-     * plus-shaped upper layer and a single top cube. */
-    static const float canopy[][3] = {
-        {  0.0f, 3.15f,  0.0f },
-        {  0.9f, 3.15f,  0.0f },
-        { -0.9f, 3.15f,  0.0f },
-        {  0.0f, 3.15f,  0.9f },
-        {  0.0f, 3.15f, -0.9f },
-        { -0.9f, 4.05f, -0.9f },
-        {  0.0f, 4.05f, -0.9f },
-        {  0.9f, 4.05f, -0.9f },
-        { -0.9f, 4.05f,  0.0f },
-        {  0.0f, 4.05f,  0.0f },
-        {  0.9f, 4.05f,  0.0f },
-        { -0.9f, 4.05f,  0.9f },
-        {  0.0f, 4.05f,  0.9f },
-        {  0.9f, 4.05f,  0.9f },
-        {  0.0f, 4.95f,  0.0f },
-        {  0.9f, 4.95f,  0.0f },
-        { -0.9f, 4.95f,  0.0f },
-        {  0.0f, 4.95f,  0.9f },
-        {  0.0f, 4.95f, -0.9f },
-        {  0.0f, 5.85f,  0.0f }
-    };
-    const int canopy_count = (int)(sizeof(canopy) / sizeof(canopy[0]));
-    for (i = 0; i < canopy_count; i++) {
-        /* Deterministic per-cube tint variation for a leafy look. */
-        float tint = 0.85f + 0.075f * (float)((i * 7) % 3);
-        push_box(canopy[i][0], canopy[i][1], canopy[i][2],
-                 0.9f, 0.9f, 0.9f,
-                 0.20f * tint, 0.52f * tint, 0.18f * tint);
+    push_pagoda();
+
+    /* Cherry-blossom and pine trees around the pagoda. */
+    push_cherry(-5.0f,  4.5f, 1.0f);
+    push_cherry( 5.2f, -4.8f, 0.9f);
+    push_cherry(-4.8f, -5.2f, 0.8f);
+    push_pine( 5.0f,  4.8f, 1.0f);
+    push_pine( 0.5f,  6.2f, 0.8f);
+    push_pine(-6.3f,  0.5f, 0.9f);
+
+    /* Flowers scattered on the grass (pagoda base kept clear). */
+    for (i = 0; i < 70; i++) {
+        float fx = (rnd01() * 2.0f - 1.0f) * 6.5f;
+        float fz = (rnd01() * 2.0f - 1.0f) * 6.5f;
+        float r, g, b;
+        if (fabsf(fx) < 3.2f && fabsf(fz) < 3.2f) {
+            continue;
+        }
+        switch (i % 4) {
+        case 0: r = 0.95f; g = 0.30f; b = 0.35f; break; /* red */
+        case 1: r = 0.98f; g = 0.85f; b = 0.30f; break; /* yellow */
+        case 2: r = 0.95f; g = 0.95f; b = 0.95f; break; /* white */
+        default: r = 0.80f; g = 0.45f; b = 0.85f; break; /* violet */
+        }
+        push_box(fx, 0.12f, fz, 0.18f, 0.24f, 0.18f, r, g, b);
+    }
+
+    /* Floating petals drifting around the island. */
+    for (i = 0; i < 45; i++) {
+        float px = (rnd01() * 2.0f - 1.0f) * 9.0f;
+        float py = 1.0f + rnd01() * 9.0f;
+        float pz = (rnd01() * 2.0f - 1.0f) * 9.0f;
+        float t = 0.85f + 0.3f * rnd01();
+        push_box(px, py, pz, 0.14f, 0.10f, 0.14f,
+                 0.98f * t, 0.72f * t, 0.80f * t);
     }
 }
 
@@ -256,6 +364,16 @@ static SDL_GPUShader *make_shader(SDL_GPUDevice *device,
     return SDL_CreateGPUShader(device, &info);
 }
 
+/* Orbit camera: eye position for yaw/pitch/distance around the
+ * target (0, 4.5, 0), which sits midway up the pagoda. */
+static void orbit_eye(float yaw, float pitch, float dist,
+                      float *ex, float *ey, float *ez)
+{
+    *ex = dist * cosf(pitch) * sinf(yaw);
+    *ey = 4.5f + dist * sinf(pitch);
+    *ez = dist * cosf(pitch) * cosf(yaw);
+}
+
 int main(void)
 {
     int exit_code = 1;
@@ -274,7 +392,7 @@ int main(void)
         return 1;
     }
 
-    window = SDL_CreateWindow("SDL3 GPU demo - voxel tree on platform",
+    window = SDL_CreateWindow("SDL3 GPU demo - voxel pagoda garden",
                               SCREEN_W, SCREEN_H, 0);
     if (!window) {
         fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
@@ -363,8 +481,10 @@ int main(void)
 
     Mat4 proj, view, view_proj;
     float last_aspect = 0.0f; /* 0 = projection matrix not uploaded yet */
-
-    mat_look_at(&view, 8.0f, 5.0f, 8.0f, 0.0f, 2.4f, 0.0f, 0.0f, 1.0f, 0.0f);
+    float cam_yaw = 0.65f, cam_pitch = 0.18f, cam_dist = 22.0f;
+    int dragging = 0;
+    float last_mx = 0.0f, last_my = 0.0f;
+    int cam_dirty = 1; /* view-projection must be uploaded once at start */
 
     build_scene();
     if (g_vert_count == 0) {
@@ -394,7 +514,8 @@ int main(void)
 
     /* ---- upload vertex data through a transfer buffer ----
      * The buffer keeps a Mat4 slot after the vertices; the render loop
-     * reuses it to push the projection matrix whenever the aspect changes. */
+     * reuses it to push the view-projection matrix whenever the camera
+     * or the aspect ratio changes. */
 
     SDL_GPUTransferBufferCreateInfo tinfo;
     memset(&tinfo, 0, sizeof(tinfo));
@@ -474,6 +595,35 @@ int main(void)
             } else if (event.type == SDL_EVENT_KEY_DOWN &&
                        event.key.scancode == SDL_SCANCODE_ESCAPE) {
                 quit = 1;
+            } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+                       event.button.button == SDL_BUTTON_LEFT) {
+                dragging = 1;
+                last_mx = event.button.x;
+                last_my = event.button.y;
+            } else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP &&
+                       event.button.button == SDL_BUTTON_LEFT) {
+                dragging = 0;
+            } else if (event.type == SDL_EVENT_MOUSE_MOTION && dragging) {
+                cam_yaw -= (event.motion.x - last_mx) * 0.005f;
+                cam_pitch += (event.motion.y - last_my) * 0.005f;
+                if (cam_pitch < 0.05f) {
+                    cam_pitch = 0.05f;
+                }
+                if (cam_pitch > 1.40f) {
+                    cam_pitch = 1.40f;
+                }
+                last_mx = event.motion.x;
+                last_my = event.motion.y;
+                cam_dirty = 1;
+            } else if (event.type == SDL_EVENT_MOUSE_WHEEL) {
+                cam_dist *= (event.wheel.y > 0.0f) ? 0.9f : 1.1f;
+                if (cam_dist < 8.0f) {
+                    cam_dist = 8.0f;
+                }
+                if (cam_dist > 45.0f) {
+                    cam_dist = 45.0f;
+                }
+                cam_dirty = 1;
             }
         }
         if (quit) {
@@ -516,12 +666,17 @@ int main(void)
             depth_h = swap_h;
         }
 
-        /* Re-upload the projection matrix when the aspect ratio changes. */
+        /* Re-upload view-projection when the camera or aspect changed. */
         aspect = (float)swap_w / (float)swap_h;
-        if (aspect != last_aspect) {
+        if (cam_dirty || aspect != last_aspect) {
+            float ex, ey, ez;
             void *mem;
+
+            orbit_eye(cam_yaw, cam_pitch, cam_dist, &ex, &ey, &ez);
+            mat_look_at(&view, ex, ey, ez, 0.0f, 4.5f, 0.0f,
+                        0.0f, 1.0f, 0.0f);
             mat_perspective(&proj, 55.0f * SDL_PI_F / 180.0f, aspect,
-                            0.5f, 60.0f);
+                            0.5f, 120.0f);
             mat_multiply(&view_proj, &proj, &view);
 
             mem = SDL_MapGPUTransferBuffer(device, upload, false);
@@ -544,13 +699,14 @@ int main(void)
             SDL_EndGPUCopyPass(cp);
 
             last_aspect = aspect;
+            cam_dirty = 0;
         }
 
         memset(&ct, 0, sizeof(ct));
         ct.texture = swapchain_tex;
         ct.load_op = SDL_GPU_LOADOP_CLEAR;
         ct.store_op = SDL_GPU_STOREOP_STORE;
-        ct.clear_color = (SDL_FColor){ 0.09f, 0.13f, 0.20f, 1.0f };
+        ct.clear_color = (SDL_FColor){ 0.97f, 0.79f, 0.86f, 1.0f };
 
         memset(&dt, 0, sizeof(dt));
         dt.texture = depth_tex;
