@@ -64,6 +64,22 @@ garden on its floating island, with real perspective projection, depth
 testing and per-face shading. Resize the window to see the projection
 adapt.
 
+## Lighting
+
+The scene is lit at night by a shader-based light rig:
+
+- **Per-vertex normals** — each box face carries its axis normal index in
+  the vertex `nidx` field (location 2); the vertex shader does the
+  lighting, so no baked per-face shades are needed.
+- **Uniform buffer** (`set=0 binding=0`) holds the projection matrix plus
+  the light rig: cool ambient term, a pale moonlight directional term
+  (Lambert), and 16 warm point lights with smooth squared falloff —
+  twelve hang under the three lower pagoda roofs, four are garden lamps.
+- **Emissive voxels** — the color alpha channel stores an emissive
+  strength; lanterns and windows are pushed with alpha 1 and glow on top
+  of the lit color.
+- The night sky is a dark plum clear color.
+
 ## Controls
 
 - **Left mouse drag** — orbit the camera around the island

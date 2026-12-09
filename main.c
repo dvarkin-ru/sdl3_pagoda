@@ -3,8 +3,10 @@
  *
  * Demo scene: a voxel pagoda garden on a floating island — a five-story
  * pagoda with a golden spire, cherry-blossom and pine trees, flowers and
- * floating petals — rendered with real perspective projection, depth
- * testing and an orbit camera via the SDL_gpu API (SDL 3.x, SPIR-V).
+ * floating petals — rendered at night with real perspective projection,
+ * depth testing, per-vertex lighting (cool ambient + moonlight, sixteen
+ * warm point lights, emissive lanterns and windows) and an orbit camera
+ * via the SDL_gpu API (SDL 3.x, SPIR-V).
  *
  * Build:  make            (requires glslc from the glslang-tools package)
  * Run:    ./sdl3_gpu_demo
@@ -35,17 +37,24 @@
 /*
  * Vertex layout used for the vertex buffer (32 bytes per vertex):
  *   offset 0  : float3 pos   (x, y, z)
- *   offset 12 : float  pad   (keeps the color attribute 16-byte aligned)
- *   offset 16 : float4 color (r, g, b, a)
+ *   offset 12 : float  nidx  (face normal index 0..5; keeps the color
+ *                             attribute 16-byte aligned)
+ *   offset 16 : float4 color (r, g, b albedo; a = emissive strength)
  *
- * Matches the vertex shader inputs (in_pos at location 0, in_color at 1).
+ * Matches the vertex shader inputs (in_pos at location 0, in_color at 1,
+ * in_nidx at 2). Lighting happens in the vertex shader from the uniform
+ * buffer, so no baked per-face shades are needed.
  */
 typedef struct
 {
     float pos[3];
-    float pad;
+    float nidx;
     float color[4];
 } Vertex;
+
+/* Emissive strength written into the color alpha of the vertices pushed
+ * while g_emit is non-zero (lanterns, windows). */
+static float g_emit = 0.0f;
 
 /* Column-major 4x4 matrix, stored as m[column * 4 + row]. */
 typedef struct
@@ -57,6 +66,90 @@ typedef struct
 
 static Vertex g_verts[MAX_VERTS];
 static size_t g_vert_count;
+
+/* ---- lighting uniforms (mirrors the shader's storage buffer, std430:
+ * every member is a 16-byte vector/array, so the layout matches) ---- */
+
+#define NUM_LIGHTS 16
+
+typedef struct
+{
+    float projection[16];
+    float ambient[4];
+    float dir_dir[4];
+    float dir_color[4];
+    float lights[NUM_LIGHTS][4];
+    float light_colors[NUM_LIGHTS][4];
+} Uniforms;
+
+static Uniforms g_uniforms;
+
+/* Lantern lights: the first 12 hang under the three lower pagoda roofs
+ * (filled in by fill_lights()), the last 4 are garden lamps. */
+static const float g_garden_light_pos[4][3] = {
+    { -2.6f, 0.12f, 6.0f }, { 6.0f, 0.12f, -2.6f },
+    {  2.6f, 0.12f, -6.0f }, { -6.0f, 0.12f, 2.6f }
+};
+
+/* World position of light i (used to place the glowing lantern voxels). */
+static void light_pos(int i, float *x, float *y, float *z)
+{
+    if (i < 12) {
+        int story = i / 4;
+        float off = (4.7f - 0.4f * (float)story) * 0.5f - 0.15f;
+        *x = (i & 1) ? off : -off;
+        *y = 0.9f + 2.1f * (float)story + 1.45f;
+        *z = (i & 2) ? off : -off;
+    } else {
+        *x = g_garden_light_pos[i - 12][0];
+        *y = g_garden_light_pos[i - 12][1];
+        *z = g_garden_light_pos[i - 12][2];
+    }
+}
+
+/* Fills g_uniforms with the static light setup; the projection matrix is
+ * written separately whenever the camera changes. */
+static void fill_lights(void)
+{
+    int i;
+
+    memset(&g_uniforms, 0, sizeof(g_uniforms));
+
+    /* Cool dim ambient + pale moonlight from above. */
+    g_uniforms.ambient[0] = 0.40f; g_uniforms.ambient[1] = 0.38f;
+    g_uniforms.ambient[2] = 0.52f; g_uniforms.ambient[3] = 0.18f;
+    g_uniforms.dir_dir[0] = 0.45f; g_uniforms.dir_dir[1] = 0.80f;
+    g_uniforms.dir_dir[2] = 0.40f;
+    g_uniforms.dir_color[0] = 0.50f; g_uniforms.dir_color[1] = 0.58f;
+    g_uniforms.dir_color[2] = 0.85f; g_uniforms.dir_color[3] = 0.22f;
+
+    /* Pagoda lanterns: four corners under each of the three lower roofs. */
+    for (i = 0; i < 12; i++) {
+        float x, y, z;
+
+        light_pos(i, &x, &y, &z);
+        g_uniforms.lights[i][0] = x;
+        g_uniforms.lights[i][1] = y;
+        g_uniforms.lights[i][2] = z;
+        g_uniforms.lights[i][3] = 1.2f;
+        g_uniforms.light_colors[i][0] = 1.0f;
+        g_uniforms.light_colors[i][1] = 0.62f;
+        g_uniforms.light_colors[i][2] = 0.26f;
+        g_uniforms.light_colors[i][3] = 5.0f;
+    }
+
+    /* Garden lamps. */
+    for (i = 0; i < 4; i++) {
+        g_uniforms.lights[12 + i][0] = g_garden_light_pos[i][0];
+        g_uniforms.lights[12 + i][1] = g_garden_light_pos[i][1];
+        g_uniforms.lights[12 + i][2] = g_garden_light_pos[i][2];
+        g_uniforms.lights[12 + i][3] = 1.0f;
+        g_uniforms.light_colors[12 + i][0] = 1.0f;
+        g_uniforms.light_colors[12 + i][1] = 0.58f;
+        g_uniforms.light_colors[12 + i][2] = 0.28f;
+        g_uniforms.light_colors[12 + i][3] = 5.0f;
+    }
+}
 
 /* ---- matrices (column-major, gluPerspective/lookAt style) ---- */
 
@@ -122,7 +215,7 @@ static void mat_multiply(Mat4 *out, const Mat4 *a, const Mat4 *b)
 
 /* ---- scene geometry (world coordinates, y up) ---- */
 
-static void push_vertex(float x, float y, float z,
+static void push_vertex(float x, float y, float z, float nidx,
                         float r, float g, float b)
 {
     if (g_vert_count >= MAX_VERTS) {
@@ -132,32 +225,31 @@ static void push_vertex(float x, float y, float z,
     v->pos[0] = x;
     v->pos[1] = y;
     v->pos[2] = z;
-    v->pad = 0.0f;
+    v->nidx = nidx;
     v->color[0] = r;
     v->color[1] = g;
     v->color[2] = b;
-    v->color[3] = 1.0f;
+    v->color[3] = g_emit;
 }
 
-/* One quad (a-b-c, a-c-d) with a per-face brightness baked into the color. */
+/* One quad (a-b-c, a-c-d); nidx is the face normal index (0..5). */
 static void push_quad(float ax, float ay, float az,
                       float bx, float by, float bz,
                       float cx, float cy, float cz,
                       float dx, float dy, float dz,
-                      float r, float g, float b, float shade)
+                      float r, float g, float b, float nidx)
 {
-    r *= shade; g *= shade; b *= shade;
-    push_vertex(ax, ay, az, r, g, b);
-    push_vertex(bx, by, bz, r, g, b);
-    push_vertex(cx, cy, cz, r, g, b);
-    push_vertex(ax, ay, az, r, g, b);
-    push_vertex(cx, cy, cz, r, g, b);
-    push_vertex(dx, dy, dz, r, g, b);
+    push_vertex(ax, ay, az, nidx, r, g, b);
+    push_vertex(bx, by, bz, nidx, r, g, b);
+    push_vertex(cx, cy, cz, nidx, r, g, b);
+    push_vertex(ax, ay, az, nidx, r, g, b);
+    push_vertex(cx, cy, cz, nidx, r, g, b);
+    push_vertex(dx, dy, dz, nidx, r, g, b);
 }
 
 /* Axis-aligned box centered at (cx, cy, cz) with full size (sx, sy, sz).
- * Per-face shading baked into vertex colors gives the voxels depth without
- * needing any lighting code. */
+ * Each face carries its axis normal index; the vertex shader does the
+ * lighting. */
 static void push_box(float cx, float cy, float cz,
                      float sx, float sy, float sz,
                      float r, float g, float b)
@@ -166,14 +258,18 @@ static void push_box(float cx, float cy, float cz,
     const float y0 = cy - sy * 0.5f, y1 = cy + sy * 0.5f;
     const float z0 = cz - sz * 0.5f, z1 = cz + sz * 0.5f;
 
-    /* Top (+y, brightest) and bottom (-y, darkest). */
-    push_quad(x0, y1, z0, x0, y1, z1, x1, y1, z1, x1, y1, z0, r, g, b, 1.00f);
-    push_quad(x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, r, g, b, 0.45f);
-    /* Sides: fake sun from +x/+z, so +x and +z faces are brighter. */
-    push_quad(x1, y0, z0, x1, y1, z0, x1, y1, z1, x1, y0, z1, r, g, b, 0.80f);
-    push_quad(x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, r, g, b, 0.60f);
-    push_quad(x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, r, g, b, 0.90f);
-    push_quad(x0, y0, z0, x0, y1, z0, x1, y1, z0, x1, y0, z0, r, g, b, 0.55f);
+    push_quad(x0, y1, z0, x0, y1, z1, x1, y1, z1, x1, y1, z0,
+              r, g, b, 0.0f); /* top (+y) */
+    push_quad(x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1,
+              r, g, b, 1.0f); /* bottom (-y) */
+    push_quad(x1, y0, z0, x1, y1, z0, x1, y1, z1, x1, y0, z1,
+              r, g, b, 2.0f); /* +x */
+    push_quad(x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0,
+              r, g, b, 3.0f); /* -x */
+    push_quad(x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1,
+              r, g, b, 4.0f); /* +z */
+    push_quad(x0, y0, z0, x0, y1, z0, x1, y1, z0, x1, y0, z0,
+              r, g, b, 5.0f); /* -z */
 }
 
 /* ---- deterministic pseudo-random numbers (same scene every run) ---- */
@@ -210,7 +306,7 @@ static void push_cherry(float x, float z, float scale)
                          (2.3f + (float)dy * 0.8f) * scale,
                          z + rz * 0.85f * scale,
                          0.85f * scale, 0.8f * scale, 0.85f * scale,
-                         0.95f * t, 0.70f * t, 0.79f * t);
+                         0.98f * t, 0.62f * t, 0.76f * t);
             }
         }
     }
@@ -257,6 +353,18 @@ static void push_pagoda(void)
         /* Dark overhanging roof slab. */
         push_box(0.0f, y + 1.75f, 0.0f, rw, 0.35f, rw,
                  0.20f, 0.22f, 0.30f);
+
+        /* Warm glowing windows on the four walls (emissive voxels). */
+        g_emit = 1.0f;
+        push_box( w * 0.5f, y + 0.8f, 0.0f, 0.12f, 0.7f, 0.8f,
+                  1.0f, 0.55f, 0.16f);
+        push_box(-w * 0.5f, y + 0.8f, 0.0f, 0.12f, 0.7f, 0.8f,
+                  1.0f, 0.55f, 0.16f);
+        push_box(0.0f, y + 0.8f,  w * 0.5f, 0.8f, 0.7f, 0.12f,
+                  1.0f, 0.55f, 0.16f);
+        push_box(0.0f, y + 0.8f, -w * 0.5f, 0.8f, 0.7f, 0.12f,
+                  1.0f, 0.55f, 0.16f);
+        g_emit = 0.0f;
 
         y += 2.1f;
     }
@@ -341,6 +449,16 @@ static void build_scene(void)
         push_box(px, py, pz, 0.14f, 0.10f, 0.14f,
                  0.98f * t, 0.72f * t, 0.80f * t);
     }
+
+    /* Glowing lantern voxels at every point-light position. */
+    g_emit = 1.0f;
+    for (i = 0; i < NUM_LIGHTS; i++) {
+        float lx, ly, lz;
+        light_pos(i, &lx, &ly, &lz);
+        push_box(lx, ly, lz, 0.16f, 0.16f, 0.16f,
+                 1.0f, 0.58f, 0.18f);
+    }
+    g_emit = 0.0f;
 }
 
 static SDL_GPUShader *make_shader(SDL_GPUDevice *device,
@@ -442,12 +560,15 @@ int main(void)
           .offset = (Uint32)offsetof(Vertex, pos) },
         { .location = 1, .buffer_slot = 0,
           .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4,
-          .offset = (Uint32)offsetof(Vertex, color) }
+          .offset = (Uint32)offsetof(Vertex, color) },
+        { .location = 2, .buffer_slot = 0,
+          .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT,
+          .offset = (Uint32)offsetof(Vertex, nidx) }
     };
     pi.vertex_input_state.vertex_buffer_descriptions = &vbuf_desc;
     pi.vertex_input_state.num_vertex_buffers = 1;
     pi.vertex_input_state.vertex_attributes = vattrs;
-    pi.vertex_input_state.num_vertex_attributes = 2;
+    pi.vertex_input_state.num_vertex_attributes = 3;
 
     pi.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
     pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
@@ -487,6 +608,7 @@ int main(void)
     int cam_dirty = 1; /* view-projection must be uploaded once at start */
 
     build_scene();
+    fill_lights();
     if (g_vert_count == 0) {
         fprintf(stderr, "Scene geometry is empty\n");
         goto cleanup;
@@ -505,7 +627,7 @@ int main(void)
     }
 
     binfo.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
-    binfo.size = (Uint32)sizeof(Mat4);
+    binfo.size = (Uint32)sizeof(Uniforms);
     proj_buffer = SDL_CreateGPUBuffer(device, &binfo);
     if (!proj_buffer) {
         fprintf(stderr, "SDL_CreateGPUBuffer failed: %s\n", SDL_GetError());
@@ -513,14 +635,14 @@ int main(void)
     }
 
     /* ---- upload vertex data through a transfer buffer ----
-     * The buffer keeps a Mat4 slot after the vertices; the render loop
-     * reuses it to push the view-projection matrix whenever the camera
-     * or the aspect ratio changes. */
+     * The buffer keeps a Uniforms slot after the vertices; the render loop
+     * reuses it to push the lighting uniforms + view-projection matrix
+     * whenever the camera or the aspect ratio changes. */
 
     SDL_GPUTransferBufferCreateInfo tinfo;
     memset(&tinfo, 0, sizeof(tinfo));
     tinfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    tinfo.size = vert_bytes + (Uint32)sizeof(Mat4);
+    tinfo.size = vert_bytes + (Uint32)sizeof(Uniforms);
     upload = SDL_CreateGPUTransferBuffer(device, &tinfo);
     if (!upload) {
         fprintf(stderr, "SDL_CreateGPUTransferBuffer failed: %s\n",
@@ -678,6 +800,7 @@ int main(void)
             mat_perspective(&proj, 55.0f * SDL_PI_F / 180.0f, aspect,
                             0.5f, 120.0f);
             mat_multiply(&view_proj, &proj, &view);
+            memcpy(g_uniforms.projection, view_proj.m, sizeof(view_proj.m));
 
             mem = SDL_MapGPUTransferBuffer(device, upload, false);
             if (!mem) {
@@ -686,7 +809,7 @@ int main(void)
                 SDL_CancelGPUCommandBuffer(cmd);
                 goto cleanup;
             }
-            memcpy((char *)mem + vert_bytes, &view_proj, sizeof(Mat4));
+            memcpy((char *)mem + vert_bytes, &g_uniforms, sizeof(Uniforms));
             SDL_UnmapGPUTransferBuffer(device, upload);
 
             cp = SDL_BeginGPUCopyPass(cmd);
@@ -694,7 +817,7 @@ int main(void)
             msrc.offset = vert_bytes;
             mdst.buffer = proj_buffer;
             mdst.offset = 0;
-            mdst.size = (Uint32)sizeof(Mat4);
+            mdst.size = (Uint32)sizeof(Uniforms);
             SDL_UploadToGPUBuffer(cp, &msrc, &mdst, false);
             SDL_EndGPUCopyPass(cp);
 
@@ -706,7 +829,7 @@ int main(void)
         ct.texture = swapchain_tex;
         ct.load_op = SDL_GPU_LOADOP_CLEAR;
         ct.store_op = SDL_GPU_STOREOP_STORE;
-        ct.clear_color = (SDL_FColor){ 0.97f, 0.79f, 0.86f, 1.0f };
+        ct.clear_color = (SDL_FColor){ 0.14f, 0.10f, 0.16f, 1.0f };
 
         memset(&dt, 0, sizeof(dt));
         dt.texture = depth_tex;
