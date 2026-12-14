@@ -4,3 +4,10 @@
 main.o
 sdl3_gpu_demo
 tools/capture_x11
+
+# Android (gradle / cmake) build artifacts
+android/.gradle/
+android/build/
+android/app/.cxx/
+android/app/build/
+android/local.properties

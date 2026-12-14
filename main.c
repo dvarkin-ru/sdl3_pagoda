@@ -492,9 +492,14 @@ static void orbit_eye(float yaw, float pitch, float dist,
     *ez = dist * cosf(pitch) * cosf(yaw);
 }
 
-int main(void)
+int main(int argc, char *argv[])
 {
     int exit_code = 1;
+
+    /* Android's SDLActivity glue calls main(argc, argv); the desktop
+     * entry point ignores both. */
+    (void)argc;
+    (void)argv;
 
     SDL_Window *window = NULL;
     SDL_GPUDevice *device = NULL;

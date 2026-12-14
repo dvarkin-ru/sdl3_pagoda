@@ -80,6 +80,32 @@ The scene is lit at night by a shader-based light rig:
   of the lit color.
 - The night sky is a dark plum clear color.
 
+## Android build
+
+The `android/` directory holds a Gradle project (based on the SDL3
+`android-project` template) that builds an APK for arm64 devices:
+
+- `app/jni/CMakeLists.txt` builds SDL3 from source as a subdirectory and
+  links the game library (`libpagoda.so` from `main.c`) against it
+- the SDL3 source tree path is passed through the `SDL3_DIR` environment
+  variable
+- SPIR-V shaders are already embedded in `shaders/*.inc`, so no shader
+  compiler is needed on Android; `SDL_GPU` uses the Vulkan backend there
+
+Requirements: JDK 17, Android SDK with NDK r27 (`27.2.12479018`), and the
+SDL3 source tree. Then:
+
+```bash
+export ANDROID_HOME=~/Android/sdk
+export SDL3_DIR=~/Android/sdl3-src
+cd android
+./gradlew assembleDebug
+```
+
+The APK lands in `android/app/build/outputs/apk/debug/app-debug.apk`.
+Touch drag orbits the camera (Android delivers touch as mouse events);
+wheel zoom has no touch equivalent yet.
+
 ## Controls
 
 - **Left mouse drag** — orbit the camera around the island
