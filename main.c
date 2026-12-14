@@ -21,6 +21,9 @@
  */
 
 #include <SDL3/SDL.h>
+/* On Android this renames main() to SDL_main() and exports it, which is
+ * the symbol SDLActivity's JNI glue looks for; on desktop it is a no-op. */
+#include <SDL3/SDL_main.h>
 #include <SDL3/SDL_gpu.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -511,26 +514,37 @@ int main(int argc, char *argv[])
     Uint32 depth_w = 0, depth_h = 0;
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
-        fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
+        SDL_Log("SDL_Init failed: %s", SDL_GetError());
         return 1;
     }
 
     window = SDL_CreateWindow("SDL3 GPU demo - voxel pagoda garden",
                               SCREEN_W, SCREEN_H, 0);
     if (!window) {
-        fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
+        SDL_Log("SDL_CreateWindow failed: %s", SDL_GetError());
         goto cleanup;
     }
 
-    device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV, false, NULL);
+    /* Some mobile GPUs (e.g. Mali with Vulkan 1.0) lack depthClamp and
+     * shaderClipDistance. The scene does not use either, so disable them
+     * to keep device compatibility. */
+    {
+        SDL_PropertiesID props = SDL_CreateProperties();
+        if (props) {
+            SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
+            SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_DEPTH_CLAMPING_BOOLEAN, false);
+            SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_CLIP_DISTANCE_BOOLEAN, false);
+            device = SDL_CreateGPUDeviceWithProperties(props);
+            SDL_DestroyProperties(props);
+        }
+    }
     if (!device) {
-        fprintf(stderr, "SDL_CreateGPUDevice failed: %s\n", SDL_GetError());
+        SDL_Log("SDL_CreateGPUDevice failed: %s", SDL_GetError());
         goto cleanup;
     }
 
     if (!SDL_ClaimWindowForGPUDevice(device, window)) {
-        fprintf(stderr, "SDL_ClaimWindowForGPUDevice failed: %s\n",
-                SDL_GetError());
+        SDL_Log("SDL_ClaimWindowForGPUDevice failed: %s", SDL_GetError());
         goto cleanup;
     }
 
@@ -541,7 +555,7 @@ int main(int argc, char *argv[])
     fs = make_shader(device, shaders_frag_spv, shaders_frag_spv_len,
                      SDL_GPU_SHADERSTAGE_FRAGMENT, "main", 0);
     if (!vs || !fs) {
-        fprintf(stderr, "SDL_CreateGPUShader failed: %s\n", SDL_GetError());
+        SDL_Log("SDL_CreateGPUShader failed: %s", SDL_GetError());
         goto cleanup;
     }
 
@@ -578,6 +592,9 @@ int main(int argc, char *argv[])
     pi.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
     pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
     pi.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+    /* Clipping mode (no depthClamp feature needed); required on devices
+     * like Mali with Vulkan 1.0, and SDL's default elsewhere. */
+    pi.rasterizer_state.enable_depth_clip = true;
 
     pi.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
 
@@ -598,8 +615,7 @@ int main(int argc, char *argv[])
 
     pipeline = SDL_CreateGPUGraphicsPipeline(device, &pi);
     if (!pipeline) {
-        fprintf(stderr, "SDL_CreateGPUGraphicsPipeline failed: %s\n",
-                SDL_GetError());
+        SDL_Log("SDL_CreateGPUGraphicsPipeline failed: %s", SDL_GetError());
         goto cleanup;
     }
 
@@ -615,7 +631,7 @@ int main(int argc, char *argv[])
     build_scene();
     fill_lights();
     if (g_vert_count == 0) {
-        fprintf(stderr, "Scene geometry is empty\n");
+        SDL_Log("Scene geometry is empty");
         goto cleanup;
     }
 
@@ -627,7 +643,7 @@ int main(int argc, char *argv[])
     binfo.size = vert_bytes;
     vbo = SDL_CreateGPUBuffer(device, &binfo);
     if (!vbo) {
-        fprintf(stderr, "SDL_CreateGPUBuffer failed: %s\n", SDL_GetError());
+        SDL_Log("SDL_CreateGPUBuffer failed: %s", SDL_GetError());
         goto cleanup;
     }
 
@@ -635,7 +651,7 @@ int main(int argc, char *argv[])
     binfo.size = (Uint32)sizeof(Uniforms);
     proj_buffer = SDL_CreateGPUBuffer(device, &binfo);
     if (!proj_buffer) {
-        fprintf(stderr, "SDL_CreateGPUBuffer failed: %s\n", SDL_GetError());
+        SDL_Log("SDL_CreateGPUBuffer failed: %s", SDL_GetError());
         goto cleanup;
     }
 
@@ -650,8 +666,7 @@ int main(int argc, char *argv[])
     tinfo.size = vert_bytes + (Uint32)sizeof(Uniforms);
     upload = SDL_CreateGPUTransferBuffer(device, &tinfo);
     if (!upload) {
-        fprintf(stderr, "SDL_CreateGPUTransferBuffer failed: %s\n",
-                SDL_GetError());
+        SDL_Log("SDL_CreateGPUTransferBuffer failed: %s", SDL_GetError());
         goto cleanup;
     }
 
@@ -661,16 +676,14 @@ int main(int argc, char *argv[])
         void *mem;
 
         if (!cmd) {
-            fprintf(stderr, "SDL_AcquireGPUCommandBuffer failed: %s\n",
-                    SDL_GetError());
+            SDL_Log("SDL_AcquireGPUCommandBuffer failed: %s", SDL_GetError());
             goto cleanup;
         }
 
         cp = SDL_BeginGPUCopyPass(cmd);
         mem = SDL_MapGPUTransferBuffer(device, upload, false);
         if (!mem) {
-            fprintf(stderr, "SDL_MapGPUTransferBuffer failed: %s\n",
-                    SDL_GetError());
+            SDL_Log("SDL_MapGPUTransferBuffer failed: %s", SDL_GetError());
             SDL_CancelGPUCommandBuffer(cmd);
             goto cleanup;
         }
@@ -683,8 +696,7 @@ int main(int argc, char *argv[])
         SDL_EndGPUCopyPass(cp);
 
         if (!SDL_SubmitGPUCommandBuffer(cmd)) {
-            fprintf(stderr, "SDL_SubmitGPUCommandBuffer failed: %s\n",
-                    SDL_GetError());
+            SDL_Log("SDL_SubmitGPUCommandBuffer failed: %s", SDL_GetError());
             goto cleanup;
         }
     }
@@ -759,16 +771,13 @@ int main(int argc, char *argv[])
 
         cmd = SDL_AcquireGPUCommandBuffer(device);
         if (!cmd) {
-            fprintf(stderr, "SDL_AcquireGPUCommandBuffer failed: %s\n",
-                    SDL_GetError());
+            SDL_Log("SDL_AcquireGPUCommandBuffer failed: %s", SDL_GetError());
             goto cleanup;
         }
 
         if (!SDL_WaitAndAcquireGPUSwapchainTexture(
                 cmd, window, &swapchain_tex, &swap_w, &swap_h)) {
-            fprintf(stderr,
-                    "SDL_WaitAndAcquireGPUSwapchainTexture failed: %s\n",
-                    SDL_GetError());
+            SDL_Log("SDL_WaitAndAcquireGPUSwapchainTexture failed: %s", SDL_GetError());
             SDL_CancelGPUCommandBuffer(cmd);
             goto cleanup;
         }
@@ -780,8 +789,7 @@ int main(int argc, char *argv[])
             depth_info.height = swap_h;
             new_depth = SDL_CreateGPUTexture(device, &depth_info);
             if (!new_depth) {
-                fprintf(stderr, "SDL_CreateGPUTexture failed: %s\n",
-                        SDL_GetError());
+                SDL_Log("SDL_CreateGPUTexture failed: %s", SDL_GetError());
                 SDL_CancelGPUCommandBuffer(cmd);
                 goto cleanup;
             }
@@ -809,8 +817,7 @@ int main(int argc, char *argv[])
 
             mem = SDL_MapGPUTransferBuffer(device, upload, false);
             if (!mem) {
-                fprintf(stderr, "SDL_MapGPUTransferBuffer failed: %s\n",
-                        SDL_GetError());
+                SDL_Log("SDL_MapGPUTransferBuffer failed: %s", SDL_GetError());
                 SDL_CancelGPUCommandBuffer(cmd);
                 goto cleanup;
             }
@@ -846,8 +853,7 @@ int main(int argc, char *argv[])
 
         pass = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
         if (!pass) {
-            fprintf(stderr, "SDL_BeginGPURenderPass failed: %s\n",
-                    SDL_GetError());
+            SDL_Log("SDL_BeginGPURenderPass failed: %s", SDL_GetError());
             SDL_CancelGPUCommandBuffer(cmd);
             goto cleanup;
         }
@@ -870,8 +876,7 @@ int main(int argc, char *argv[])
         SDL_EndGPURenderPass(pass);
 
         if (!SDL_SubmitGPUCommandBuffer(cmd)) {
-            fprintf(stderr, "SDL_SubmitGPUCommandBuffer failed: %s\n",
-                    SDL_GetError());
+            SDL_Log("SDL_SubmitGPUCommandBuffer failed: %s", SDL_GetError());
             goto cleanup;
         }
     }

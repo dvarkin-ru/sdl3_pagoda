@@ -86,7 +86,7 @@ The `android/` directory holds a Gradle project (based on the SDL3
 `android-project` template) that builds an APK for arm64 devices:
 
 - `app/jni/CMakeLists.txt` builds SDL3 from source as a subdirectory and
-  links the game library (`libpagoda.so` from `main.c`) against it
+  links the game library (`libmain.so` from `main.c`) against it
 - the SDL3 source tree path is passed through the `SDL3_DIR` environment
   variable
 - SPIR-V shaders are already embedded in `shaders/*.inc`, so no shader
@@ -103,8 +103,19 @@ cd android
 ```
 
 The APK lands in `android/app/build/outputs/apk/debug/app-debug.apk`.
+Install it with `adb install -r app-debug.apk`; copying the file to the
+tablet and opening it from a file manager is unreliable (a truncated copy
+makes EMUI report "app package is invalid or corrupted").
 Touch drag orbits the camera (Android delivers touch as mouse events);
 wheel zoom has no touch equivalent yet.
+
+Mobile GPU compatibility: some devices (e.g. Mali with Vulkan 1.0) do not
+implement the `depthClamp` and `shaderClipDistance` Vulkan features, and
+SDL's Vulkan backend rejects such devices by default. The app therefore
+creates its device with `SDL_CreateGPUDeviceWithProperties`, turning those
+two features off (the scene does not use them), and sets
+`rasterizer_state.enable_depth_clip = true`, which is the clipping mode
+that needs no depth-clamp support and matches SDL's default elsewhere.
 
 ## Controls
 
